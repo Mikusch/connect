@@ -374,7 +374,7 @@ bool Connect::SDK_OnMetamodLoad(ISmmAPI *ismm, char *error, size_t maxlen, bool 
 {
 	GET_V_IFACE_CURRENT(GetEngineFactory, g_pCVar, ICvar, CVAR_INTERFACE_VERSION);
 
-	ConVar_Register(0, this);
+	META_REGCVAR(&connectVersion);
 
 	return true;
 }
@@ -393,13 +393,6 @@ bool Connect::SDK_OnMetamodUnload(char *error, size_t maxlen)
 		detourCBaseServer__ConnectClient->DisableDetour();
 		delete detourCBaseServer__ConnectClient;
 	}
-
-	return true;
-}
-
-bool Connect::RegisterConCommandBase(ConCommandBase *pCommand)
-{
-	META_REGCVAR(pCommand);
 
 	return true;
 }
