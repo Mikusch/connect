@@ -601,7 +601,7 @@ Extension.detectSDKs()
 Extension.configure()
 
 if Extension.use_auto_versioning():
-  Extension.generated_headers = builder.Build('buildbot/Versioning')
+  Extension.generated_headers = builder.Build('tools/Versioning')
 
 # This will clone the list and each cxx object as we recurse, preventing child
 # scripts from messing up global state.
@@ -609,8 +609,8 @@ builder.targets = builder.CloneableList(Extension.all_targets)
 
 # Add additional buildscripts here
 BuildScripts = [
-  'extension/AMBuilder',
-  'buildbot/PackageScript',
+  'src/AMBuilder',
+  'PackageScript',
   'buildbot/BreakpadSymbols'
 ]
 
