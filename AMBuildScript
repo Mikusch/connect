@@ -335,6 +335,8 @@ class ExtensionConfig(object):
         '-Wno-implicit-int-float-conversion',
         '-Wno-tautological-overlap-compare',
       ]
+    if cxx.version >= 'clang-20.0':
+      cxx.cxxflags += ['-Wno-nontrivial-memcall']
 
     if have_gcc:
       cxx.cflags += ['-mfpmath=sse']
