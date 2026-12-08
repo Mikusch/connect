@@ -1,11 +1,11 @@
-# vim: set ts=2 sw=2 tw=99 noet ft=python: 
-import os, sys
+# vim: set ts=8 sts=2 sw=2 tw=99 et:
 import re
+import os, sys
 import subprocess
 
 argv = sys.argv[1:]
 if len(argv) < 2:
-  sys.stderr.write('Usage: generate_header.py <source_path> <output_folder>\n')
+  sys.stderr.write('Usage: generate_headers.py <source_path> <output_folder>\n')
   sys.exit(1)
 
 SourceFolder = os.path.abspath(os.path.normpath(argv[0]))
@@ -17,45 +17,55 @@ def run_and_return(argv):
     text = str(text, 'utf-8')
   return text.strip()
 
-def GetGHVersion():
-	p = run_and_return(['hg', 'parent', '-R', SourceFolder])
-	m = re.match('changeset:\s+(\d+):(.+)', p.stdoutText)
-	if m == None:
-		raise Exception('Could not determine repository version')
-	return m.groups()
-
-def GetGitVersion():
+def get_git_version():
   revision_count = run_and_return(['git', 'rev-list', '--count', 'HEAD'])
   revision_hash = run_and_return(['git', 'log', '--pretty=format:%h:%H', '-n', '1'])
   shorthash, longhash = revision_hash.split(':')
+  return revision_count, shorthash, longhash
 
-  return revision_count, shorthash
+class FolderChanger:
+  def __init__(self, folder):
+    self.old = os.getcwd()
+    self.new = folder
 
-rev = None
-cset = None 
-rev, cset =  GetGitVersion()
+  def __enter__(self):
+    if self.new:
+      os.chdir(self.new)
 
-productFile = open(os.path.join(SourceFolder, 'product.version'), 'r')
-productContents = productFile.read()
-productFile.close()
-m = re.match('(\d+)\.(\d+)\.(\d+)(.*)', productContents)
-if m == None:
-	raise Exception('Could not detremine product version')
-major, minor, release, tag = m.groups()
+  def __exit__(self, type, value, traceback):
+    os.chdir(self.old)
 
-incFile = open(os.path.join(OutputFolder, 'version_auto.h'), 'w')
-incFile.write("""
-#ifndef _AUTO_VERSION_INFORMATION_H_
-#define _AUTO_VERSION_INFORMATION_H_
-#define SM_BUILD_TAG	 	\"{0}\"
-#define SM_BUILD_UNIQUEID	\"{1}:{2}\" SM_BUILD_TAG
-#define SM_VERSION			\"{3}.{4}.{5}\"
-#define SM_FULL_VERSION		SM_VERSION SM_BUILD_TAG
-#define SM_FILE_VERSION		{6},{7},{8},0
-#endif /* _AUTO_VERSION_INFORMATION_H_ */
-""".format(tag, rev, cset, major, minor, release, major, minor, release))
-incFile.close()
+def output_version_headers():
+  with FolderChanger(SourceFolder):
+    count, shorthash, longhash = get_git_version()
 
-filename_versioning = open(os.path.join(OutputFolder, 'filename_versioning.txt'), 'w')
-filename_versioning.write("{0}.{1}.{2}-git{3}-{4}".format(major, minor, release, rev, cset))
-filename_versioning.close()
+  with open(os.path.join(SourceFolder, 'product.version')) as fp:
+    contents = fp.read().strip()
+  m = re.match(r'(\d+)\.(\d+)\.(\d+)-?(.*)', contents)
+  if m == None:
+    raise Exception('Could not determine product version')
+  major, minor, release, tag = m.groups()
+  if tag != '':
+    tag = '-' + tag
+
+  with open(os.path.join(OutputFolder, 'sourcemod_version_auto.h'), 'w') as fp:
+    fp.write("""#ifndef _SOURCEMOD_AUTO_VERSION_INFORMATION_H_
+#define _SOURCEMOD_AUTO_VERSION_INFORMATION_H_
+
+#define SM_BUILD_TAG\t\t\"{tag}\"
+#define SM_BUILD_UNIQUEID\t\"{count}:{shorthash}\" SM_BUILD_TAG
+#define SM_VERSION\t\t\"{major}.{minor}.{release}\"
+#define SM_FULL_VERSION\t\tSM_VERSION SM_BUILD_TAG "-git{count}-{shorthash}"
+#define SM_FILE_VERSION\t\t{major},{minor},{release},0
+
+#endif /* _SOURCEMOD_AUTO_VERSION_INFORMATION_H_ */
+""".format(
+      tag=tag,
+      count=count,
+      shorthash=shorthash,
+      major=major,
+      minor=minor,
+      release=release,
+    ))
+
+output_version_headers()

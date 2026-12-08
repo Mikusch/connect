@@ -8,7 +8,7 @@ if [[ $PLATFORM == Linux* ]]; then
 	$CC --version
 	$CXX --version
 
-	# buildbot/generate_header.py is ran by ambuild and we want git to not fail due to user-perms (because docker)
+	# tools/generate_headers.py is ran by ambuild and we want git to not fail due to user-perms (because docker)
 	git config --global --add safe.directory $PWD
 
 	# `python` is Python 2 in the build container
@@ -22,5 +22,5 @@ $PYTHON -m pip install $CACHE_PATH/ambuild
 
 mkdir build
 cd build
-$PYTHON ../configure.py --enable-auto-versioning --enable-optimize --sdks="$SDKS" --mms-path="$CACHE_PATH/metamod-source" --hl2sdk-root="$CACHE_PATH" --sm-path="$CACHE_PATH/sourcemod"
+$PYTHON ../configure.py --enable-auto-versioning --enable-optimize --sdk="${SDKS// /,}" --mms-path="$CACHE_PATH/metamod-source" --sdk-root="$CACHE_PATH" --sm-path="$CACHE_PATH/sourcemod"
 ambuild

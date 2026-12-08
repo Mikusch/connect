@@ -1,4 +1,11 @@
-build
+build/
+*.o
+*.so
+*.dll
+*.exp
+*.lib
+*.pdb
+*.ilk
 Containerfile
 .venv
 .env

@@ -50,6 +50,7 @@ jobs:
         with:
           fetch-depth: 0
           path: extension
+          submodules: recursive
         
       - uses: actions/cache@v6
         name: Cache dependencies
@@ -122,7 +123,7 @@ jobs:
             bash ./.github/workflows/build.sh
           fi
 
-          FILENAME="$(cat build/includes/filename_versioning.txt)"
+          FILENAME="$(tr -d '[:space:]' < product.version)-git$(git rev-list --count HEAD)-$(git rev-parse --short HEAD)"
           ZIP_FILENAME="${{ env.PROJECT }}-${FILENAME}-${PLATFORM,}.zip"
 
           echo "ZIP_FILENAME=${ZIP_FILENAME}" >> $GITHUB_ENV
