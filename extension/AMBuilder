@@ -17,6 +17,5 @@ for sdk_name in Extension.sdks:
       continue
   
     binary = Extension.HL2ExtConfig(project, builder, cxx, projectname + '.ext.' + sdk.ext, sdk)
-    Extension.AddCDetour(binary)
 
 Extension.extensions = builder.Add(project)

@@ -31,3 +31,6 @@ Note that this function is called before the client has a client index on the se
 
 
 # [Builds](https://builds.limetech.io/?project=connect)
+
+Builds from 2.0.0 on require Metamod:Source 2.0 and a SourceMod build that uses KHook (currently the `k/sourcehook_alternative` branch).
+For SourceMod builds that still use SourceHook, use a 1.x build.

@@ -1,5 +1,5 @@
 # vim: set sts=2 ts=8 sw=2 tw=99 et ft=python:
-import os, sys, shutil
+import os, sys
 
 class SDK(object):
   def __init__(self, sdk, ext, aDef, name, platform, dir):
@@ -110,7 +110,6 @@ class ExtensionConfig(object):
     self.sm_root = None
     self.all_targets = []
     self.target_archs = set()
-    self.libsafetyhook = {}
 
     if builder.options.targets:
       target_archs = builder.options.targets.split(',')
@@ -431,7 +430,7 @@ class ExtensionConfig(object):
 
     compiler.cxxincludes += [
       os.path.join(self.mms_root, 'core'),
-      os.path.join(self.mms_root, 'core', 'sourcehook'),
+      os.path.join(self.mms_root, 'third_party', 'khook', 'include'),
     ]
 
     defines = ['RAD_TELEMETRY_DISABLED']
@@ -577,36 +576,6 @@ class ExtensionConfig(object):
 
     return binary
 
-  def AddCDetour(self, binary):
-    sm_public_path = os.path.join(self.sm_root, 'public')
-    
-    if os.path.exists(os.path.join(sm_public_path, 'safetyhook')):
-      binary.sources += [ os.path.join(sm_public_path, 'CDetour', 'detours.cpp') ]
-      binary.compiler.cxxincludes += [ os.path.join(builder.sourcePath, 'safetyhook', 'include') ]
-
-      for task in self.libsafetyhook:
-        if task.target.arch == binary.compiler.target.arch:
-          binary.compiler.linkflags += [task.binary]
-          return
-      raise Exception('No suitable build of safetyhook was found.')
-    else:
-      binary.sources += [
-        os.path.join(sm_public_path, 'CDetour', 'detours.cpp'),
-        os.path.join(sm_public_path, 'asm', 'asm.c'),
-      ]
-      # sm1.10+
-      libudis_folder = os.path.join(sm_public_path, 'libudis86')
-      if os.path.isdir(libudis_folder):
-        binary.compiler.defines += ['HAVE_STRING_H']
-        binary.sources += [
-          os.path.join(libudis_folder, 'decode.c'),
-          os.path.join(libudis_folder, 'itab.c'),
-          os.path.join(libudis_folder, 'syn-att.c'),
-          os.path.join(libudis_folder, 'syn-intel.c'),
-          os.path.join(libudis_folder, 'syn.c'),
-          os.path.join(libudis_folder, 'udis86.c'),
-        ]
-
   def HL2Config(self, project, context, compiler, name, sdk):
     binary = project.Configure(compiler, name,
                                '{0} - {1} {2}'.format(self.tag, sdk.name, compiler.target.arch))
@@ -621,11 +590,6 @@ class ExtensionConfig(object):
     self.ConfigureForExtension(context, binary.compiler)
     return binary
 
-class SafetyHookShim(object):
-  def __init__(self):
-    self.all_targets = {}
-    self.libsafetyhook = {}
-
 if getattr(builder, 'target', None) is not None:
     sys.stderr.write("Your output folder was configured for AMBuild 2.1.\n")
     sys.stderr.write("Please remove your output folder and reconfigure to continue.\n")
@@ -638,16 +602,6 @@ Extension.configure()
 
 if Extension.use_auto_versioning():
   Extension.generated_headers = builder.Build('buildbot/Versioning')
-
-if os.path.exists(os.path.join(Extension.sm_root, 'public', 'safetyhook')):
-    # we need to pull safetyhook in locally because ambuild does not take kindly to outside relpaths
-    safetyhook_dest = Normalize(builder.sourcePath + '/safetyhook/')
-    shutil.copytree(os.path.join(Extension.sm_root, 'public', 'safetyhook'), safetyhook_dest, dirs_exist_ok=True)
-
-    SafetyHook = SafetyHookShim()
-    SafetyHook.all_targets = Extension.all_targets
-    builder.Build('safetyhook/AMBuilder', {'SafetyHook': SafetyHook })
-    Extension.libsafetyhook = SafetyHook.libsafetyhook
 
 # This will clone the list and each cxx object as we recurse, preventing child
 # scripts from messing up global state.

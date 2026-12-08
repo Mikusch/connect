@@ -18,14 +18,11 @@
  */
 
 #include "extension.h"
-#include "CDetour/detours.h"
 
 #include "steam/steamclientpublic.h"
-#include <string>
 
-Connect g_connect;
-
-SMEXT_LINK(&g_connect);
+CConnectExt g_ConnectExt;
+SMEXT_LINK(&g_ConnectExt);
 
 ConVar connectVersion("connect_version", SMEXT_CONF_VERSION, FCVAR_SPONLY|FCVAR_REPLICATED|FCVAR_NOTIFY, SMEXT_CONF_DESCRIPTION " Version");
 
@@ -156,8 +153,8 @@ public:
 	}
 };
 
-CDetour* detourCBaseServer__ConnectClient = nullptr;
 bool g_bSuppressBeginAuthSession = false;
+bool g_bConnectingSteamClient = false;
 CSteamID g_lastClientSteamID;
 const void* g_lastAuthTicket;
 int g_lastcbAuthTicket;
@@ -166,8 +163,13 @@ char passwordBuffer[255];
 
 Steam3ServerFunc g_pSteam3ServerFunc = nullptr;
 MFPHack<CBaseServer, void, const netadr_t &, int, const char *> g_pRejectConnectionFunc(nullptr);
-MFPHack<ISteamGameServer, EBeginAuthSessionResult, const void*, int, CSteamID> g_pBeginAuthSession(nullptr);
 MFPHack<ISteamGameServer, void, CSteamID> g_pEndAuthSession(nullptr);
+
+using BeginAuthSessionHook = KHook::Member<ISteamGameServer, EBeginAuthSessionResult, const void *, int, CSteamID>;
+using ConnectClientHook = KHook::Member<CBaseServer, IClient *, netadr_t &, int, int, int, int, const char *, const char *, const char *, int>;
+using ConnectClientFunc = IClient *(CBaseServer::*)(netadr_t &, int, int, int, int, const char *, const char *, const char *, int);
+BeginAuthSessionHook *g_pBeginAuthSessionHook = nullptr;
+ConnectClientHook *g_pConnectClientHook = nullptr;
 
 CSteam3Server *Steam3Server()
 {
@@ -177,12 +179,11 @@ CSteam3Server *Steam3Server()
 	return g_pSteam3ServerFunc();
 }
 
-SH_DECL_MANUALHOOK3(MHook_BeginAuthSession, 0, 0, 0, EBeginAuthSessionResult, const void *, int, CSteamID);
-EBeginAuthSessionResult Hook_BeginAuthSession(const void *pAuthTicket, int cbAuthTicket, CSteamID steamID)
+KHook::Return<EBeginAuthSessionResult> Hook_BeginAuthSession(ISteamGameServer *, const void *pAuthTicket, int cbAuthTicket, CSteamID steamID)
 {
 	if (!g_bSuppressBeginAuthSession)
 	{
-		RETURN_META_VALUE(MRES_IGNORED, k_EBeginAuthSessionResultOK);
+		return { KHook::Action::Ignore, k_EBeginAuthSessionResultOK };
 	}
 	g_bSuppressBeginAuthSession = false;
 
@@ -190,26 +191,25 @@ EBeginAuthSessionResult Hook_BeginAuthSession(const void *pAuthTicket, int cbAut
 	&& g_lastAuthTicket == pAuthTicket
 	&& g_lastcbAuthTicket == cbAuthTicket)
 	{
-		// Let the server know everything is fine
-		// g_pSM->LogMessage(myself, "You alright ;)");
-		RETURN_META_VALUE(MRES_SUPERCEDE, k_EBeginAuthSessionResultOK);
+		// The ConnectClient hook already began this auth session
+		return { KHook::Action::Supersede, k_EBeginAuthSessionResultOK };
 	}
 
-	RETURN_META_VALUE(MRES_IGNORED, k_EBeginAuthSessionResultDuplicateRequest);
+	return { KHook::Action::Ignore, k_EBeginAuthSessionResultOK };
 }
 
-DETOUR_DECL_MEMBER9(CBaseServer__ConnectClient, IClient*, netadr_t&, address, int, nProtocol, int, iChallenge, int, iClientChallenge, int, nAuthProtocol, const char *, pchName, const char *, pchPassword, const char *, pCookie, int, cbCookie)
+KHook::Return<IClient *> Hook_ConnectClient(CBaseServer *server, netadr_t &address, int nProtocol, int iChallenge, int iClientChallenge, int nAuthProtocol, const char *pchName, const char *pchPassword, const char *pCookie, int cbCookie)
 {
 	if (nAuthProtocol != k_EAuthProtocolSteam)
 	{
 		// This is likely a SourceTV client, we don't want to interfere here.
-		return DETOUR_MEMBER_CALL(CBaseServer__ConnectClient)(address, nProtocol, iChallenge, iClientChallenge, nAuthProtocol, pchName, pchPassword, pCookie, cbCookie);
+		return { KHook::Action::Ignore, nullptr };
 	}
 
 	if (pCookie == NULL || (size_t)cbCookie < sizeof(uint64))
 	{
-		g_pRejectConnectionFunc((CBaseServer*)this, address, iClientChallenge, "#GameUI_ServerRejectInvalidSteamCertLen");
-		return NULL;
+		g_pRejectConnectionFunc(server, address, iClientChallenge, "#GameUI_ServerRejectInvalidSteamCertLen");
+		return { KHook::Action::Supersede, nullptr };
 	}
 
 	auto steamGameServer = Steam3Server()->m_pSteamGameServer;
@@ -227,11 +227,11 @@ DETOUR_DECL_MEMBER9(CBaseServer__ConnectClient, IClient*, netadr_t&, address, in
 	g_lastAuthTicket = pvTicket;
 
 	// Validate steam ticket
-	EBeginAuthSessionResult result = g_pBeginAuthSession(steamGameServer, pvTicket, cbTicket, g_lastClientSteamID);
+	EBeginAuthSessionResult result = g_pBeginAuthSessionHook->CallOriginal(steamGameServer, pvTicket, cbTicket, g_lastClientSteamID);
 	if (result != k_EBeginAuthSessionResultOK)
 	{
-		g_pRejectConnectionFunc((CBaseServer*)this, address, iClientChallenge, "#GameUI_ServerRejectSteam");
-		return NULL;
+		g_pRejectConnectionFunc(server, address, iClientChallenge, "#GameUI_ServerRejectSteam");
+		return { KHook::Action::Supersede, nullptr };
 	}
 
 	char rejectReason[255] = "";
@@ -248,23 +248,51 @@ DETOUR_DECL_MEMBER9(CBaseServer__ConnectClient, IClient*, netadr_t&, address, in
 	if (retVal == 0)
 	{
 		g_pEndAuthSession(steamGameServer, g_lastClientSteamID);
-		g_pRejectConnectionFunc((CBaseServer*)this, address, iClientChallenge, rejectReason);
-		return NULL;
+		g_pRejectConnectionFunc(server, address, iClientChallenge, rejectReason);
+		return { KHook::Action::Supersede, nullptr };
 	}
 
 	pchPassword = passwordBuffer;
 
+	g_bConnectingSteamClient = true;
 	g_bSuppressBeginAuthSession = true;
-	auto client = DETOUR_MEMBER_CALL(CBaseServer__ConnectClient)(address, nProtocol, iChallenge, iClientChallenge, nAuthProtocol, pchName, pchPassword, pCookie, cbCookie);
-	g_bSuppressBeginAuthSession = false;
-	if (client == nullptr)
-	{
-		g_pEndAuthSession(steamGameServer, g_lastClientSteamID);
-	}
-	return client;
+	return KHook::Recall(ConnectClientFunc(nullptr), KHook::Return<IClient *>{ KHook::Action::Ignore, nullptr }, server, address, nProtocol, iChallenge, iClientChallenge, nAuthProtocol, pchName, pchPassword, pCookie, cbCookie);
 }
 
-bool Connect::SDK_OnLoad(char *error, size_t maxlen, bool late)
+KHook::Return<IClient *> Hook_ConnectClientPost(CBaseServer *, netadr_t &, int, int, int, int, const char *, const char *, const char *, int)
+{
+	if (!g_bConnectingSteamClient)
+	{
+		return { KHook::Action::Ignore, nullptr };
+	}
+	g_bConnectingSteamClient = false;
+	g_bSuppressBeginAuthSession = false;
+
+	// Another hook can block the connection after we began the auth session
+	if (KHook::WasOriginalFunctionSkipped() || KHook::GetOriginalReturn<IClient *>() == nullptr)
+	{
+		g_pEndAuthSession(Steam3Server()->m_pSteamGameServer, g_lastClientSteamID);
+	}
+	return { KHook::Action::Ignore, nullptr };
+}
+
+// KHook::Member doesn't tell us whether setting up the hook worked
+bool IsHooked(void *pFunction)
+{
+	return KHook::FindOriginal(pFunction) != pFunction;
+}
+
+// Deleting the hooks removes them right away, Metamod would only do it in the background after unloading us
+void RemoveHooks()
+{
+	delete g_pConnectClientHook;
+	g_pConnectClientHook = nullptr;
+
+	delete g_pBeginAuthSessionHook;
+	g_pBeginAuthSessionHook = nullptr;
+}
+
+bool CConnectExt::SDK_OnLoad(char *error, size_t maxlen, bool late)
 {
 	char conf_error[255] = "";
 	if (!gameconfs->LoadGameConfigFile("connect.games", &g_pGameConf, conf_error, sizeof(conf_error)))
@@ -338,14 +366,7 @@ bool Connect::SDK_OnLoad(char *error, size_t maxlen, bool late)
 		snprintf(error, maxlen, "Failed to find ISteamGameServer__BeginAuthSession offset.\n");
 		return false;
 	}
-	g_pBeginAuthSession.SetAddress(vtable[offset]);
-
-	SH_MANUALHOOK_RECONFIGURE(MHook_BeginAuthSession, offset, 0, 0);
-	if (SH_ADD_MANUALHOOK(MHook_BeginAuthSession, g_pSteam3Server->m_pSteamGameServer, SH_STATIC(Hook_BeginAuthSession), true) == 0)
-	{
-		snprintf(error, maxlen, "Failed to setup ISteamGameServer__BeginAuthSession hook.\n");
-		return false;
-	}
+	void *pBeginAuthSession = vtable[offset];
 
 	offset = 0;
 	if (!g_pGameConf->GetOffset("ISteamGameServer__EndAuthSession", &offset) || offset == 0)
@@ -355,22 +376,35 @@ bool Connect::SDK_OnLoad(char *error, size_t maxlen, bool late)
 	}
 	g_pEndAuthSession.SetAddress(vtable[offset]);
 
-	CDetourManager::Init(g_pSM->GetScriptingEngine(), g_pGameConf);
-
-	detourCBaseServer__ConnectClient = DETOUR_CREATE_MEMBER(CBaseServer__ConnectClient, "CBaseServer__ConnectClient");
-	if (detourCBaseServer__ConnectClient == nullptr)
+	void *pConnectClient;
+	if (!g_pGameConf->GetMemSig("CBaseServer__ConnectClient", &pConnectClient) || pConnectClient == nullptr)
 	{
-		snprintf(error, maxlen, "Failed to create CBaseServer__ConnectClient detour.\n");
+		snprintf(error, maxlen, "Failed to find CBaseServer__ConnectClient function.\n");
 		return false;
 	}
-	detourCBaseServer__ConnectClient->EnableDetour();
+
+	g_pBeginAuthSessionHook = new BeginAuthSessionHook(pBeginAuthSession, Hook_BeginAuthSession, nullptr);
+	if (!IsHooked(pBeginAuthSession))
+	{
+		RemoveHooks();
+		snprintf(error, maxlen, "Failed to hook ISteamGameServer__BeginAuthSession.\n");
+		return false;
+	}
+
+	g_pConnectClientHook = new ConnectClientHook(pConnectClient, Hook_ConnectClient, Hook_ConnectClientPost);
+	if (!IsHooked(pConnectClient))
+	{
+		RemoveHooks();
+		snprintf(error, maxlen, "Failed to hook CBaseServer__ConnectClient.\n");
+		return false;
+	}
 
 	g_pConnectForward = g_pForwards->CreateForward("OnClientPreConnectEx", ET_LowEvent, 5, NULL, Param_String, Param_String, Param_String, Param_String, Param_String);
 
 	return true;
 }
 
-bool Connect::SDK_OnMetamodLoad(ISmmAPI *ismm, char *error, size_t maxlen, bool late)
+bool CConnectExt::SDK_OnMetamodLoad(ISmmAPI *ismm, char *error, size_t maxlen, bool late)
 {
 	GET_V_IFACE_CURRENT(GetEngineFactory, g_pCVar, ICvar, CVAR_INTERFACE_VERSION);
 
@@ -379,20 +413,12 @@ bool Connect::SDK_OnMetamodLoad(ISmmAPI *ismm, char *error, size_t maxlen, bool 
 	return true;
 }
 
-void Connect::SDK_OnUnload() 
+void CConnectExt::SDK_OnUnload()
 {
+	RemoveHooks();
+
 	g_pForwards->ReleaseForward(g_pConnectForward);
 
 	gameconfs->CloseGameConfigFile(g_pGameConf);
 }
 
-bool Connect::SDK_OnMetamodUnload(char *error, size_t maxlen)
-{
-	if (detourCBaseServer__ConnectClient)
-	{
-		detourCBaseServer__ConnectClient->DisableDetour();
-		delete detourCBaseServer__ConnectClient;
-	}
-
-	return true;
-}
