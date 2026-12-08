@@ -186,7 +186,7 @@ EBeginAuthSessionResult Hook_BeginAuthSession(const void *pAuthTicket, int cbAut
 	}
 	g_bSuppressBeginAuthSession = false;
 
-	if (strcmp(steamID.Render(), g_lastClientSteamID.Render()) == 0
+	if (steamID == g_lastClientSteamID
 	&& g_lastAuthTicket == pAuthTicket
 	&& g_lastcbAuthTicket == cbAuthTicket)
 	{
